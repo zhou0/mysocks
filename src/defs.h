@@ -36,11 +36,12 @@
 #include <netinet/in.h>  /* sockaddr_in, sockaddr_in6 */
 #include <sys/socket.h>  /* sockaddr */
 #endif
-#if defined(_WIN64)
-/* Microsoft Windows (64-bit). ------------------------------ */
-
-#elif defined(_WIN32)
-/* Microsoft Windows (32-bit). ------------------------------ */
+/* winsock2.h must be included for BOTH 32- and 64-bit Windows (_WIN64 also
+ * defines _WIN32) and before anything that might pull in windows.h, so that
+ * the winsock2 flavor of the sockets API wins over the legacy winsock.h and
+ * types such as ULONG are available to the cipher layer. The old code had an
+ * empty _WIN64 branch here, leaving 64-bit Windows without this include. */
+#if defined(_WIN32)
 #include <winsock2.h>
 #endif
 #if defined(_MSC_VER) && (_MSC_VER<=1500)

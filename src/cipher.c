@@ -5,7 +5,12 @@
  * Created on 2017年3月31日, 下午 9:55
  */
 
+/* _GNU_SOURCE unlocks extra libc declarations on glibc. The build system may
+ * already define it on the command line (the MinGW branch of CMakeLists.txt
+ * does), so guard against a benign-but-noisy redefinition warning. */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <stddef.h>
 #include <string.h>
 #include <time.h>
@@ -89,11 +94,14 @@ void destroy_cipher(cipher_t * cipher) {
 }
  */
 
-#if defined(_WIN64)
-/* Microsoft Windows (64-bit). ------------------------------ */
-
-#elif defined(_WIN32)
-/* Microsoft Windows (32-bit). ------------------------------ */
+/* On any Windows (32- or 64-bit) the length parameters are ULONG, matching
+ * the declarations in cipher.h. NOTE: the old code had a "#if defined(_WIN64)"
+ * branch that contained only a comment and no function signature - it made
+ * the following "{" a syntax error on 64-bit builds (MinGW64 defines _WIN64,
+ * unlike 32-bit-only MSVC setups). The signature now simply follows
+ * cipher.h: ULONG* for _WIN32 (which covers _WIN64), size_t* elsewhere. */
+#if defined(_WIN32)
+/* Microsoft Windows (32- or 64-bit). ------------------------ */
 void cipher_encrypt(conn* c, ULONG * encryptl,
                     const char * plain, size_t plainl)
 #else
@@ -241,11 +249,10 @@ void cipher_encrypt(conn* c, size_t * encryptl,
 //    return encrypt;
 }
 
-#if defined(_WIN64)
-/* Microsoft Windows (64-bit). ------------------------------ */
-
-#elif defined(_WIN32)
-/* Microsoft Windows (32-bit). ------------------------------ */
+/* Same signature rule as cipher_encrypt above: ULONG* lengths on any
+ * Windows (the empty _WIN64 branch that broke 64-bit builds is gone). */
+#if defined(_WIN32)
+/* Microsoft Windows (32- or 64-bit). ------------------------ */
 void cipher_decrypt(conn *c, ULONG * plainl, const unsigned char * encrypt, size_t encryptl)
 #else
 void cipher_decrypt(conn *c, size_t * plainl, const unsigned char * encrypt, size_t encryptl)
