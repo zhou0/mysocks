@@ -7,15 +7,14 @@
 # vendored OpenSSL / wolfSSL source trees: any machine with one of the
 # supported package managers can configure and build out of the box.
 #
-# Supported package managers, in probe order:
-#   pacman + MSYS2/MinGW      -> mingw-w64-<arch>-openssl / mingw-w64-<arch>-wolfssl
-#   vcpkg    (Windows / MSVC) -> openssl, wolfssl (classic mode, x64-windows)
-#   apt-get  (Debian/Ubuntu)  -> libssl-dev / libwolfssl-dev
-#   dnf|yum  (Fedora/RHEL)    -> openssl-devel / wolfssl-devel
-#   zypper   (openSUSE/SLES)  -> libopenssl-devel / wolfssl-devel
-#   apk      (Alpine)         -> openssl-dev / wolfssl-dev
-#   pacman   (Arch Linux)     -> openssl / wolfssl
-#
+# Supported packages and their per-manager spellings:
+#   apt-get  (Debian/Ubuntu)  -> libssl-dev / libwolfssl-dev / libuv1-dev
+#   dnf|yum  (Fedora/RHEL)    -> openssl-devel / wolfssl-devel / libuv-devel
+#   zypper   (openSUSE/SLES)  -> libopenssl-devel / wolfssl-devel / libuv-devel
+#   apk      (Alpine)         -> openssl-dev / wolfssl-dev / libuv-dev
+#   pacman   (Arch Linux)     -> openssl / wolfssl / libuv
+#   pacman + MSYS2/MinGW      -> mingw-w64-<arch>-openssl / -wolfssl / -libuv
+#   vcpkg    (Windows / MSVC) -> openssl, wolfssl, libuv (classic mode)#
 # On non-root accounts the system package manager is invoked through `sudo`.
 # If installation fails (no sudo rights, offline machine, unknown manager),
 # a FATAL_ERROR is raised whose message lists the manual alternatives, so
@@ -124,6 +123,16 @@ function(auto_install_dependencies)
             list(APPEND _zypper wolfssl-devel)
             list(APPEND _apk wolfssl-dev)
             list(APPEND _pacman wolfssl)
+        elseif(pkg STREQUAL "libuv")
+            # Debian names the package after the library SONAME (libuv1);
+            # every other distro names it after the project. The generic
+            # "libuv" name also flows straight into the MSYS2 mingw-w64-*
+            # prefix mapping and the vcpkg port name.
+            list(APPEND _apt libuv1-dev)
+            list(APPEND _dnf libuv-devel)
+            list(APPEND _zypper libuv-devel)
+            list(APPEND _apk libuv-dev)
+            list(APPEND _pacman libuv)
         else()
             message(WARNING "auto_install_dependencies: unknown package '${pkg}', skipping")
         endif()

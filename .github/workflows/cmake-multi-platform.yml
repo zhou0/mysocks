@@ -1,13 +1,14 @@
 # Multi-platform CMake CI for mysocks.
 #
-# The repository no longer vendors the OpenSSL/wolfSSL sources: CMake locates
-# their development packages and, when missing, installs them through the
-# system package manager (cmake/AutoInstallDeps.cmake).
+# The repository no longer vendors any third-party sources (OpenSSL,
+# wolfSSL or libuv): CMake locates their development packages and, when
+# missing, installs them through the system package manager
+# (cmake/AutoInstallDeps.cmake).
 #   - Linux: libuv, OpenSSL and wolfSSL come from apt packages
 #     (libwolfssl-dev also ships the generated wolfssl/options.h).
 #   - Windows: MSYS2 MinGW64 (gcc) with libuv/openssl/wolfssl from pacman.
-#     The MSVC configuration is not exercised in CI: it still expects the
-#     vendored libuv 1.18 tree to be prebuilt, which no CI runner does.
+#     The MSVC configuration is not exercised in CI; it resolves the same
+#     three packages through vcpkg.
 name: CMake on multiple platforms
 
 on:

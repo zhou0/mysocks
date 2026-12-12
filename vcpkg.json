@@ -3,6 +3,7 @@
   "version-string": "0.5.12",
   "description": "A light-weight shadowsocks implementation that tolerates unstable networks",
   "dependencies": [
+    "libuv",
     "openssl",
     "wolfssl"
   ]

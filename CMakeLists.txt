@@ -90,11 +90,36 @@ if(NOT WOLFSSL_INCLUDE_DIR OR NOT WOLFSSL_LIBRARY)
         "Dockerfile.")
 endif()
 
-# libuv and the small vendored helpers (gnulib, libmd5-rfc) are still built
-# from the in-tree sources; OpenSSL and wolfSSL come exclusively from the
-# packages located above, so their headers/libraries enter the build only
-# through these variables.
-include_directories(gnulib/lib libmd5-rfc libuv-1.18.0/include)
+# --- libuv (event loop used by every target) --------------------------------
+# Same manual find as wolfSSL: libuv ships no CMake package config in the
+# 1.x series that all supported distros carry, so locate the header and
+# library directly. The code only uses API that is stable across libuv 1.x.
+find_path(LIBUV_INCLUDE_DIR NAMES uv.h)
+find_library(LIBUV_LIBRARY NAMES uv libuv)
+if((NOT LIBUV_INCLUDE_DIR OR NOT LIBUV_LIBRARY) AND AUTO_INSTALL_DEPS)
+    auto_install_dependencies(libuv)
+    if(AUTO_INSTALL_PREFIX)
+        list(APPEND CMAKE_PREFIX_PATH ${AUTO_INSTALL_PREFIX})
+    endif()
+    find_path(LIBUV_INCLUDE_DIR NAMES uv.h)
+    find_library(LIBUV_LIBRARY NAMES uv libuv)
+endif()
+if(NOT LIBUV_INCLUDE_DIR OR NOT LIBUV_LIBRARY)
+    message(FATAL_ERROR
+        "libuv development files not found. Install them manually with "
+        "'apt-get install libuv1-dev' / 'dnf install libuv-devel' / "
+        "'zypper install libuv-devel' / 'apk add libuv-dev' / "
+        "'pacman -S libuv' / 'vcpkg install libuv', "
+        "or re-run cmake with -DAUTO_INSTALL_DEPS=ON (default) to install "
+        "them automatically.")
+endif()
+
+# Only the small vendored helper sources (gnulib, libmd5-rfc) remain in-tree;
+# OpenSSL, wolfSSL and libuv all come exclusively from the packages located
+# above, so their headers/libraries enter the build only through these
+# variables.
+include_directories(gnulib/lib libmd5-rfc)
+include_directories(${LIBUV_INCLUDE_DIR})
 include_directories(${OPENSSL_INCLUDE_DIR})
 include_directories(${WOLFSSL_INCLUDE_DIR})
 
@@ -108,17 +133,17 @@ SET(CMAKE_C_FLAGS_RELEASE "$ENV{CFLAGS}  -DNDEBUG")
 IF (MSVC)
   set (CMAKE_C_FLAGS "-D_WIN32_WINNT=0x0600 -D_GNU_SOURCE -DHAVE_UNISTD_H=0 -DWIN32_LEAN_AND_MEAN ${CMAKE_C_FLAGS}")
   set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /NODEFAULTLIB:LIBCMT /NODEFAULTLIB:LIBCMTD")
-  # Only the vendored libuv 1.18 tree is still expected as a prebuilt import
-  # library here (it has no MSVC build files of its own); OpenSSL and wolfSSL
-  # now resolve from the package manager through the variables found above.
-  link_directories( libuv-1.18.0/$(ConfigurationName)/lib)
+  # All three dependencies now resolve from the package manager through the
+  # variables found above (typically vcpkg on Windows/MSVC). iphlpapi, psapi
+  # and userenv are the system libraries libuv needs on Windows when it is
+  # linked statically.
   add_executable(ssclient gnulib/lib/arcfour.c libmd5-rfc/md5.c src/client.c src/cipher.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
-  target_link_libraries(ssclient iphlpapi psapi userenv libuv ws2_32)
+  target_link_libraries(ssclient iphlpapi psapi userenv ${LIBUV_LIBRARY} ws2_32)
   add_executable(ssclient-openssl src/client.c src/cipher-openssl.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
-  target_link_libraries(ssclient-openssl ${OPENSSL_LIBRARIES} iphlpapi psapi userenv libuv ws2_32)
+  target_link_libraries(ssclient-openssl ${OPENSSL_LIBRARIES} iphlpapi psapi userenv ${LIBUV_LIBRARY} ws2_32)
   target_compile_definitions( ssclient-openssl PRIVATE WITH_OPENSSL )
   add_executable(ssclient-wolfssl src/client.c src/cipher-wolfssl.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
-  target_link_libraries(ssclient-wolfssl iphlpapi psapi userenv libuv ${WOLFSSL_LIBRARY} ws2_32)
+  target_link_libraries(ssclient-wolfssl iphlpapi psapi userenv ${LIBUV_LIBRARY} ${WOLFSSL_LIBRARY} ws2_32)
   target_compile_definitions( ssclient-wolfssl PRIVATE WITH_WOLFSSL )
 # The MinGW branch. NOTE: CMAKE_SYSTEM_NAME is "Windows" for MinGW
 # toolchains, so testing it against "MINGW" never matched and this branch
@@ -132,35 +157,33 @@ ELSEIF(MINGW)
     set (CMAKE_C_FLAGS "-I/mingw64/include ${CMAKE_C_FLAGS}")
   ENDIF()
   add_executable(ssclient gnulib/lib/arcfour.c libmd5-rfc/md5.c src/client.c src/cipher.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
-  target_link_libraries(ssclient uv ws2_32)
+  target_link_libraries(ssclient ${LIBUV_LIBRARY} ws2_32)
   add_executable(ssclient-openssl src/client.c src/cipher-openssl.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
-  target_link_libraries(ssclient-openssl uv ${OPENSSL_LIBRARIES} ws2_32)
+  target_link_libraries(ssclient-openssl ${LIBUV_LIBRARY} ${OPENSSL_LIBRARIES} ws2_32)
   target_compile_definitions( ssclient-openssl PRIVATE WITH_OPENSSL )
   add_executable(ssclient-wolfssl src/client.c src/cipher-wolfssl.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
   # advapi32 is only required when wolfSSL is linked STATICALLY (its random.c
   # seeds the RNG through CryptGenRandom when HAVE_HASHDRBG is disabled, as
   # with the Dockerfile build). With the shared MSYS2/pacman wolfssl package
   # the DLL carries that dependency itself and the extra lib is a no-op.
-  target_link_libraries(ssclient-wolfssl uv ${WOLFSSL_LIBRARY} ws2_32 advapi32)
+  target_link_libraries(ssclient-wolfssl ${LIBUV_LIBRARY} ${WOLFSSL_LIBRARY} ws2_32 advapi32)
   target_compile_definitions( ssclient-wolfssl PRIVATE WITH_WOLFSSL )
 ELSE()
   SET(CMAKE_C_FLAGS "-DHAVE_UNISTD_H=1 ${CMAKE_C_FLAGS}")
   SET(CMAKE_C_FLAGS_DEBUG "-DHAVE_UNISTD_H=1 ${CMAKE_C_FLAGS_DEBUG}")
   SET(CMAKE_C_FLAGS_RELEASE "-DHAVE_UNISTD_H=1 ${CMAKE_C_FLAGS_RELEASE}")
-  # Only the in-tree libuv build directory is kept on the link path (for
-  # developers who build the vendored libuv in place); OpenSSL and wolfSSL
-  # resolve from the system packages located above.
-  link_directories(libuv-1.18.0/.libs)
+  # All dependencies resolve from the system packages located above; no
+  # in-tree link paths remain.
   add_executable(ssclient gnulib/lib/arcfour.c libmd5-rfc/md5.c src/client.c src/cipher.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
-  target_link_libraries(ssclient uv )
+  target_link_libraries(ssclient ${LIBUV_LIBRARY} )
   add_executable(ssclient-openssl src/client.c src/cipher-openssl.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
   # OpenSSL is REQUIRED now (see the discovery block above), so the plain
   # "crypto ssl" fallback names and the version branching are no longer
   # needed: OPENSSL_LIBRARIES carries the found libraries in every case.
-  target_link_libraries(ssclient-openssl uv ${OPENSSL_LIBRARIES})
+  target_link_libraries(ssclient-openssl ${LIBUV_LIBRARY} ${OPENSSL_LIBRARIES})
   target_compile_definitions( ssclient-openssl PRIVATE WITH_OPENSSL )
   add_executable(ssclient-wolfssl src/client.c src/cipher-wolfssl.c src/getopt.c src/main.c src/s5.c src/server.c  src/util.c)
-  target_link_libraries(ssclient-wolfssl ${WOLFSSL_LIBRARY} uv)
+  target_link_libraries(ssclient-wolfssl ${WOLFSSL_LIBRARY} ${LIBUV_LIBRARY})
   target_compile_definitions( ssclient-wolfssl PRIVATE WITH_WOLFSSL )
 ENDIF()
 
