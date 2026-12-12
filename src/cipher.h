@@ -55,7 +55,9 @@ void cipher_decrypt(conn *, size_t * plainl,
 void cleanup_cipher();
 void create_key(unsigned char * iv, int,char *);
 void md5(const uint8_t *text, size_t, char *message);
-#ifdef _MSC_VER 
+/* Entropy helper for the plain (rc4) cipher backend on Windows. Declared for
+ * _WIN32, matching both the MSVC and MinGW builds of src/cipher.c. */
+#if defined(_WIN32)
 int msc_getentropy(void *buf);
 #endif
 int bytes_to_key(const uint8_t *pass, int datal, uint8_t *key, uint8_t *iv);

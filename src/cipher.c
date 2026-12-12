@@ -17,7 +17,10 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #endif
-#ifdef _MSC_VER
+#if defined(_WIN32)
+/* MSVC and MinGW-w64 alike: rand_s() is only declared when _CRT_RAND_S is
+ * defined BEFORE <stdlib.h> is included. malloc.h supplies _alloca used
+ * elsewhere in the Windows paths. */
 #include <malloc.h>
 #define _CRT_RAND_S
 #include <stdlib.h>
@@ -392,13 +395,20 @@ void md5(const uint8_t *text, size_t len, char *digest)
     md5_finish(&state, digest);
 }
 
-#ifdef _MSC_VER
+/* Windows entropy source. Guarded on _WIN32 (not just _MSC_VER) because the
+ * call site below is compiled whenever _WIN32 is defined, and the plain
+ * "ssclient" binary is built with MinGW gcc on Windows CI as well, where it
+ * would otherwise fail to link (msc_getentropy undefined). rand_s() is
+ * available in both MSVC and MinGW-w64 runtimes (msvcrt.dll, XP SP2+). */
+#if defined(_WIN32)
 int msc_getentropy(void *buf)
 {
     unsigned int i;
     unsigned int j;
 //    srand((unsigned) time(NULL));
-    errno_t         err;
+    /* rand_s() returns errno_t (an int); plain int avoids relying on the
+     * errno_t typedef being present in the MinGW headers. */
+    int             err;
     for (i = 0; i < 4; i++)
     {
         err = rand_s( &j );
