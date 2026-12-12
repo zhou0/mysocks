@@ -20,6 +20,103 @@
 extern server_config config;
 cipher_t cipher;
 
+/* HMAC-SHA1 (RFC 2104), built directly on wc_Sha because this wolfSSL build
+ * ships neither HKDF nor a usable HMAC configuration. Supports keys longer
+ * than the 64-byte block by hashing them first, per the RFC. */
+static void hmac_sha1(const unsigned char *key, size_t keyl,
+                      const unsigned char *data, size_t datal,
+                      unsigned char out[20])
+{
+    unsigned char k[64];          /* HMAC-SHA1 block size. */
+    unsigned char ipad[64];
+    unsigned char opad[64];
+    unsigned char inner[20];      /* H(K^opad || H(K^ipad || data)) */
+    Sha sha;
+    unsigned int i;
+
+    memset(k, 0, sizeof (k));
+    if (keyl > sizeof (k))
+    {
+        /* Keys longer than the block size are replaced by their digest. */
+        wc_InitSha(&sha);
+        wc_ShaUpdate(&sha, key, (word32) keyl);
+        wc_ShaFinal(&sha, k);
+    }
+    else
+    {
+        memcpy(k, key, keyl);
+    }
+
+    for (i = 0; i < 64; i++)
+    {
+        ipad[i] = k[i] ^ 0x36;
+        opad[i] = k[i] ^ 0x5c;
+    }
+
+    /* Inner hash: H(K^ipad || data). */
+    wc_InitSha(&sha);
+    wc_ShaUpdate(&sha, ipad, 64);
+    wc_ShaUpdate(&sha, data, (word32) datal);
+    wc_ShaFinal(&sha, inner);
+
+    /* Outer hash: H(K^opad || inner). */
+    wc_InitSha(&sha);
+    wc_ShaUpdate(&sha, opad, 64);
+    wc_ShaUpdate(&sha, inner, 20);
+    wc_ShaFinal(&sha, out);
+}
+
+/* HKDF-SHA1 (RFC 5869): extract-then-expand. The shadowsocks AEAD subkey is
+ * 32 bytes, so expansion never needs more than two blocks (ceil(32/20) = 2);
+ * the 64-byte scratch buffer covers T(i-1) || info || counter for that case. */
+static void hkdf_sha1(const unsigned char *ikm, size_t ikml,
+                      const unsigned char *salt, size_t saltl,
+                      const char *info, size_t infol,
+                      unsigned char *out, size_t outl)
+{
+    unsigned char prk[20];        /* Pseudorandom key from the extract step. */
+    unsigned char t[20];          /* T(i), chained into the next block. */
+    unsigned char msg[64];
+    size_t ml;
+    size_t done = 0;
+    unsigned int i;
+    unsigned int n = 1;
+
+    /* Extract: PRK = HMAC-SHA1(salt, IKM). The salt is always the 32-byte
+     * session salt here, never empty. */
+    hmac_sha1(salt, saltl, ikm, ikml, prk);
+
+    /* Expand: T(0) = empty; T(i) = HMAC-SHA1(PRK, T(i-1) || info || i);
+     * output is the first outl bytes of T(1) || T(2) || ... */
+    while (done < outl)
+    {
+        ml = 0;
+        if (n > 1)
+        {
+            memcpy(msg, t, 20);
+            ml = 20;
+        }
+        memcpy(msg + ml, info, infol);
+        ml += infol;
+        msg[ml++] = (unsigned char) n;
+        hmac_sha1(prk, 20, msg, ml, t);
+        for (i = 0; i < 20 && done < outl; i++)
+        {
+            out[done++] = t[i];
+        }
+        n++;
+    }
+}
+
+/* shadowsocks AEAD subkey derivation (shadowsocks.org AEAD spec):
+ * subkey = HKDF-SHA1(key, salt, "ss-subkey"), one per direction,
+ * keyed by the 32-byte random salt that opens each data stream. */
+static void derive_subkey(uint8_t *sub_key, const uint8_t *key, size_t keyl,
+                          const uint8_t *salt, size_t saltl)
+{
+    hkdf_sha1(key, keyl, salt, saltl, "ss-subkey", 9, sub_key, keyl);
+}
+
 void initialize_cipher()
 {
 //    wolfSSL_Init();
@@ -107,11 +204,17 @@ void initialize_cipher()
     else if (strcmp(config.method, "chacha20-ietf-poly1305") == 0)
     {
         cipher.keyl = 32;
+        /* For AEAD methods the "IV" slot carries the 32-byte random salt
+         * that opens each data stream; the subkey is derived from it. */
         cipher.ivl = 32;
         cipher.key = malloc(cipher.keyl);
         bytes_to_key((uint8_t *) config.password, (int) strlen(config.password), cipher.key, 0);
         cipher.encrypt.iv = malloc(cipher.ivl);
         cipher.decrypt.iv = malloc(cipher.ivl);
+        /* Per-direction subkeys: HKDF-SHA1(key, salt, "ss-subkey"),
+         * filled in when the salt of each stream becomes known. */
+        cipher.encrypt.sub_key = malloc(cipher.keyl);
+        cipher.decrypt.sub_key = malloc(cipher.keyl);
     }
     else if (strcmp(config.method, "hc128") == 0)
     {
@@ -207,9 +310,12 @@ void cipher_encrypt(conn* c, size_t * encryptl,
         }
         else if (strcmp(config.method, "chacha20-ietf-poly1305") == 0)
         {
-            wc_AesSetKeyDirect(&cipher.encrypt.aes, cipher.key, (word32)cipher.keyl, 0, AES_ENCRYPTION);
+            /* First packet on the outgoing stream: the random salt has just
+             * been generated, derive the sending subkey from it. The chunk
+             * nonce then starts at zero and increments per chunk (spec). */
+            derive_subkey(cipher.encrypt.sub_key, cipher.key, cipher.keyl,
+                          cipher.encrypt.iv, cipher.ivl);
             memset(c->nonce, 0, 12);
-            memcpy(c->nonce + 4, cipher.encrypt.iv, 8);
         }
         else if (strcmp(config.method, "hc128") == 0)
         {
@@ -259,15 +365,21 @@ void cipher_encrypt(conn* c, size_t * encryptl,
     }
     else if (strcmp(config.method, "chacha20-ietf-poly1305") == 0)
     {
+        /* AEAD chunk framing: [2-byte encrypted length][16-byte tag]
+         * [payload][16-byte tag], each part sealed with the per-direction
+         * subkey and the incrementing 12-byte nonce. */
         unsigned char length_plain[2];
-        unsigned char length_cipher[2];
         unsigned int process_total = 0;
         *(uint16_t *)length_plain = htons(plainl);
-        wc_AesGcmEncrypt(&cipher.encrypt.aes, length_cipher, length_plain, 2, c->nonce, 12, dst + 2, 16, 0, 0);
+        /* Length chunk: ciphertext goes to dst[0..2), tag to dst[2..18). */
+        wc_ChaCha20Poly1305_Encrypt(cipher.encrypt.sub_key, c->nonce, 0, 0,
+                                    length_plain, 2, dst, dst + 2);
         increment_nonce(c->nonce);
-        memcpy(dst, length_cipher, 2);
         process_total += 18;
-        wc_AesGcmEncrypt(&cipher.encrypt.aes, dst + 18, (const byte *)c->t.buf, (word32)plainl, c->nonce, 12, dst + 18 + plainl, 16, 0, 0);
+        /* Payload chunk: ciphertext to dst+18, tag right behind it. */
+        wc_ChaCha20Poly1305_Encrypt(cipher.encrypt.sub_key, c->nonce, 0, 0,
+                                    (const byte *)c->t.buf, (word32)plainl,
+                                    dst + 18, dst + 18 + plainl);
         increment_nonce(c->nonce);
         process_total += (plainl + 16);
         *encryptl += 34; // 2 length + 16 tag + 16 tag
@@ -342,9 +454,13 @@ void cipher_decrypt(conn *c, size_t * plainl, const char * encrypt, size_t encry
             }
             else if (strcmp(config.method, "chacha20-ietf-poly1305") == 0)
             {
-                wc_AesSetKeyDirect(&cipher.decrypt.aes, cipher.key, (word32)cipher.keyl, 0, AES_ENCRYPTION);
-                memset(c->nonce,0,12);
-                memcpy(c->nonce+4,cipher.decrypt.iv,8);
+                /* First packet on the incoming stream: the accumulated
+                 * 32-byte salt is now complete, derive the receiving
+                 * subkey from it. Nonce starts at zero (spec) and is
+                 * incremented after every chunk by the decrypt loop. */
+                derive_subkey(cipher.decrypt.sub_key, cipher.key, cipher.keyl,
+                              cipher.decrypt.iv, cipher.ivl);
+                memset(c->nonce, 0, 12);
             }
             else if (strcmp(config.method, "hc128") == 0)
             {
@@ -754,6 +870,16 @@ void cleanup_cipher()
     {
         free(cipher.encrypt.iv);
         cipher.encrypt.iv = 0;
+    }
+    if (cipher.decrypt.sub_key)
+    {
+        free(cipher.decrypt.sub_key);
+        cipher.decrypt.sub_key = 0;
+    }
+    if (cipher.encrypt.sub_key)
+    {
+        free(cipher.encrypt.sub_key);
+        cipher.encrypt.sub_key = 0;
     }
     //    EVP_CIPHER_CTX_cleanup(&cipher.encrypt.ctx);
     //    EVP_CIPHER_CTX_cleanup(&cipher.decrypt.ctx);

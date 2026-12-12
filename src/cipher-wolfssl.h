@@ -22,9 +22,17 @@ extern "C"
 #endif
 #include <wolfssl/options.h>
 #include <wolfssl/wolfcrypt/aes.h>
+/* chacha20_poly1305.h is guarded by HAVE_CHACHA && HAVE_POLY1305 inside
+ * wolfSSL, but the library is linked prebuilt, so define them here to get
+ * the wc_ChaCha20Poly1305_* declarations exposed. */
 #define	HAVE_CHACHA
+#define HAVE_POLY1305
 #include <wolfssl/wolfcrypt/arc4.h>
 #include <wolfssl/wolfcrypt/chacha.h>
+/* AEAD API used by the chacha20-ietf-poly1305 method. */
+#include <wolfssl/wolfcrypt/chacha20_poly1305.h>
+/* SHA-1 primitives, used by the hand-rolled HKDF below. */
+#include <wolfssl/wolfcrypt/sha.h>
 #include <wolfssl/wolfcrypt/random.h>
 #include <wolfssl/wolfcrypt/md5.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
