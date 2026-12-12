@@ -106,7 +106,12 @@ typedef struct
     } t;
     unsigned char request[262];
     unsigned int request_length;
-    unsigned char process_text[4096];
+    /* Plaintext output buffer for the cipher layer. Sized for the largest
+     * AEAD chunk payload (0x3FFF = 16383 bytes): the AEAD decrypt loops in
+     * cipher-wolfssl.c write decrypted payloads here and accumulate several
+     * chunks in one pass (process_total), so it must hold a full maximum
+     * chunk, not just one read. */
+    unsigned char process_text[16417];
     size_t process_len;
 #ifdef WITH_WOLFSSL
     unsigned int counter;
@@ -116,7 +121,12 @@ typedef struct
 //    unsigned char length_cipher[2];
 //    unsigned char length_tag[16];
 //    unsigned char data_tag[16];
-    unsigned char partial_cipher[4130];
+    /* AEAD (chacha20-ietf-poly1305, aes-*-gcm) reassembly buffer. Sized for
+     * the largest legitimate chunk: 2-byte encrypted length + 16-byte tag
+     * + 0x3FFF (CHUNK_SIZE_MASK) payload + 16-byte tag = 16417 bytes. The
+     * decrypt loops accumulate server data here until whole chunks arrive;
+     * cipher-wolfssl.c bounds-checks every append against this size. */
+    unsigned char partial_cipher[16417];
     unsigned int partial_cipherl;
 //    unsigned char * partial_plain;
 //    unsigned int partial_plainl;

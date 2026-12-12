@@ -529,6 +529,20 @@ void cipher_decrypt(conn *c, size_t * plainl, const char * encrypt, size_t encry
         //pr_info("%s %u %lu",__FUNCTION__,__LINE__,c->half_done);
         //pr_info("%s %u %u",__FUNCTION__,__LINE__,(unsigned int)*plainl);
         //pr_info("%s %u %u",__FUNCTION__,__LINE__,(unsigned int)c->partial_cipherl);
+        /* Reassembly buffer overflow guard. A hostile server can advertise
+         * chunk lengths up to 0x3FFF and drip-feed bytes; without this check
+         * the appends below would eventually run past partial_cipher. */
+        if (c->partial_cipherl + *plainl > sizeof (c->partial_cipher))
+        {
+            pr_err("%s: too much pending ciphertext (%u + %lu > %u)",
+                   __FUNCTION__,
+                   c->partial_cipherl,
+                   (unsigned long) *plainl,
+                   (unsigned int) sizeof (c->partial_cipher));
+            c->process_len = 0;
+            do_kill(c->client);
+            return;
+        }
         memcpy(c->partial_cipher + c->partial_cipherl, src,*plainl);
         c->partial_cipherl += *plainl;
         //pr_info("%s %u %u",__FUNCTION__,__LINE__,(unsigned int)c->partial_cipherl);
@@ -695,6 +709,20 @@ void cipher_decrypt(conn *c, size_t * plainl, const char * encrypt, size_t encry
         //pr_info("%s %u %lu",__FUNCTION__,__LINE__,c->half_done);
         pr_info("%s %u %u",__FUNCTION__,__LINE__,(unsigned int)c->partial_cipherl);
         pr_info("%s %u %u",__FUNCTION__,__LINE__,(unsigned int)*plainl);
+        /* Reassembly buffer overflow guard, same as the chacha20-ietf-
+         * poly1305 branch above: never let pending ciphertext exceed the
+         * fixed partial_cipher buffer, kill the session if it would. */
+        if (c->partial_cipherl + *plainl > sizeof (c->partial_cipher))
+        {
+            pr_err("%s: too much pending ciphertext (%u + %lu > %u)",
+                   __FUNCTION__,
+                   c->partial_cipherl,
+                   (unsigned long) *plainl,
+                   (unsigned int) sizeof (c->partial_cipher));
+            c->process_len = 0;
+            do_kill(c->client);
+            return;
+        }
         memcpy(c->partial_cipher + c->partial_cipherl, src,*plainl);
         c->partial_cipherl += *plainl;
         //pr_info("%s %u %u",__FUNCTION__,__LINE__,(unsigned int)c->partial_cipherl);
