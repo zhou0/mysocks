@@ -2,7 +2,6 @@
 
 [![GitHub version](https://badge.fury.io/gh/zhou0%2Fmysocks.svg)](https://badge.fury.io/gh/zhou0%2Fmysocks)
 [![CI - CMake on multiple platforms](https://github.com/zhou0/mysocks/actions/workflows/cmake-multi-platform.yml/badge.svg)](https://github.com/zhou0/mysocks/actions/workflows/cmake-multi-platform.yml)
-[![Coverage Status](https://coveralls.io/repos/github/zhou0/mysocks/badge.svg?branch=master)](https://coveralls.io/github/zhou0/mysocks?branch=master)
 [![Coverity Scan Build Status](https://img.shields.io/coverity/scan/12236.svg)](https://scan.coverity.com/projects/zhou0-mysocks)
 [![](https://images.microbadger.com/badges/image/fgfw/mysocks.svg)](https://microbadger.com/images/fgfw/mysocks "Get your own image badge on microbadger.com")
 [![](https://images.microbadger.com/badges/version/fgfw/mysocks.svg)](https://microbadger.com/images/fgfw/mysocks "Get your own version badge on microbadger.com")
