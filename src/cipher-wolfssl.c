@@ -331,13 +331,16 @@ void cipher_encrypt(conn* c, size_t * encryptl,
         }
         else if (strcmp(config.method, "chacha20-ietf") == 0)
         {
+            /* Key the stream once per connection with the master key. The
+             * IV / block counter are (re)set in the common processing
+             * section below on every call, derived from the byte offset
+             * c->counter, so the keystream position is always explicit. */
             wc_Chacha_SetKey(&cipher.encrypt.chacha, cipher.key, (word32)cipher.keyl);
-            wc_Chacha_SetIV(&cipher.encrypt.chacha, cipher.encrypt.iv, 0);
         }
 
         prepend = c->request_length - 3;
         /* do_req_parse() caps request_length at sizeof(request) (262), so
-         * prepend + plainl never overflows the 2310-byte read buffer. */
+         * prepend + plainl never overflows the t.buf read buffer. */
         ASSERT(prepend + plainl <= sizeof (c->t.buf));
 
         memcpy(c->process_text, cipher.encrypt.iv, cipher.ivl);
@@ -403,7 +406,41 @@ void cipher_encrypt(conn* c, size_t * encryptl,
     }
     else if (strcmp(config.method, "chacha20-ietf") == 0)
     {
-        wc_Chacha_Process(&cipher.encrypt.chacha, dst, (const byte *)c->t.buf, (word32)plainl);
+        /* wolfSSL's wc_Chacha_Process() has no partial-block state: every
+         * call generates whole 64-byte blocks from the current counter and
+         * discards the tail of the last block when the message is not a
+         * multiple of 64. Chaining calls directly (the old code keyed once
+         * and just called Process) therefore skips keystream bytes at every
+         * partial-block boundary and desyncs from the peer. Use the same
+         * stateless scheme as the decrypt side instead: re-derive the IV
+         * with the block counter taken from the byte offset c->counter, and
+         * pad the input up to the block boundary so the keystream is
+         * consumed from exactly the right position. */
+        int padding = c->counter % SODIUM_BLOCK_SIZE;
+        wc_Chacha_SetIV(&cipher.encrypt.chacha, cipher.encrypt.iv,
+                        c->counter / SODIUM_BLOCK_SIZE);
+        if (padding)
+        {
+            /* Re-align to the block boundary: shift the plaintext up,
+             * zero-fill the gap, encrypt padding + plainl in one run, then
+             * strip the padded head off the output. memmove is required for
+             * both shifts: source and destination alias inside the same
+             * buffer. The buffers are sized for plainl + padding (see the
+             * t.buf and process_text comments in defs.h). */
+            memmove(c->t.buf + padding, c->t.buf, plainl);
+            memset(c->t.buf, 0, padding);
+            wc_Chacha_Process(&cipher.encrypt.chacha, dst, c->t.buf,
+                              (word32) (padding + plainl));
+            memmove(dst, dst + padding, plainl);
+        }
+        else
+        {
+            wc_Chacha_Process(&cipher.encrypt.chacha, dst, c->t.buf,
+                              (word32) plainl);
+        }
+        /* Advance the stream position; the next call resumes at this exact
+         * keystream byte. */
+        c->counter += plainl;
     }
 
 }

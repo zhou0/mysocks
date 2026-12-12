@@ -102,7 +102,12 @@ typedef struct
         struct sockaddr_in6 addr6;
         struct sockaddr_in addr4;
         struct sockaddr addr;
-        char buf[2310]; /* Scratch space. Used to read data into. */
+        /* Scratch space. Used to read data into, and by the cipher layer to
+         * stage the first packet (request preamble prepended to the data).
+         * Sized for 2048 (max read) + 262 (max SOCKS5 request) + 63 (block
+         * padding when the chacha20-ietf encrypt side realigns to a 64-byte
+         * keystream boundary) = 2373, rounded up. */
+        char buf[2400];
     } t;
     unsigned char request[262];
     unsigned int request_length;
