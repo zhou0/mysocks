@@ -511,10 +511,16 @@ void cipher_decrypt(conn *c, size_t * plainl, const char * encrypt, size_t encry
         wc_Chacha_SetIV(&cipher.decrypt.chacha, cipher.decrypt.iv, c->counter / SODIUM_BLOCK_SIZE);
         if (padding)
         {
+            /* Re-align to the block boundary: shift the ciphertext up by
+             * the padding bytes so the whole run decrypts in one call.
+             * memmove is required because src aliases c->t.buf. */
             memmove(c->t.buf + padding, src,*plainl);
             memset(c->t.buf,0,padding);
             wc_Chacha_Process(&cipher.decrypt.chacha, c->process_text, c->t.buf, padding + *plainl);
-            memcpy(c->process_text,c->process_text + padding, *plainl);
+            /* Strip the decrypted padding. Source and destination overlap
+             * inside process_text, so this must be memmove -- memcpy with
+             * overlapping regions is undefined behavior. */
+            memmove(c->process_text, c->process_text + padding, *plainl);
         }
         else
         {
