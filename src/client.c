@@ -196,30 +196,9 @@ void client_finish_init(server_ctx *sx, client_ctx *cx)
         {
             memset(cx, -1, sizeof (*cx));
         }
-        if (!cx->sx)
-        {
-            free(cx->sx);
-        }
-//        if (!cx->incoming.request.base)
-//        {
-//            free(cx->incoming.request.base);
-//        }
-//        if (!cx->outgoing.request.base)
-//        {
-//            free(cx->outgoing.request.base);
-//        }
-//        if (!cx->incoming.process_text)
-//        {
-//            free(cx->incoming.process_text);
-//        }
-//        if (!cx->outgoing.process_text)
-//        {
-//            free(cx->outgoing.process_text);
-//        }
-        if (!cx)
-        {
-            free(cx);
-        }
+        /* cx->sx points into the servers array owned by server_run(); it
+         * must not be freed here. Free only the client_ctx itself. */
+        free(cx);
     }
 }
 
