@@ -29,6 +29,17 @@
 #include <malloc.h>
 #define _CRT_RAND_S
 #include <stdlib.h>
+/* MSYS2's mingw64 gcc (msvcrt runtime) still does not declare rand_s() in
+ * <stdlib.h> even with _CRT_RAND_S defined - the header only declares it
+ * for some CRT configurations - while the linked msvcrt.dll has exported
+ * the symbol since Windows XP SP2. GCC 14 rejects implicit function
+ * declarations, so declare a compatible prototype here. errno_t is a
+ * typedef of int on all Windows CRTs, so this declaration is compatible
+ * with the CRT's own one, and a repeated compatible declaration is legal
+ * C: no conflict whether or not the header declared it. */
+#if defined(__MINGW32__)
+int rand_s(unsigned int *);
+#endif
 #else
 #include <stdlib.h>
 #endif
