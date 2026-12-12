@@ -257,8 +257,12 @@ s5_err s5_parse(s5_ctx *cx, uint8_t **data, size_t *size)
     err = s5_ok;
 
 out:
-    //    *data = p + i;
-    //    *size = n - i;
+    /* Advance the caller's cursor past the bytes the state machine
+     * consumed. Without this the caller cannot tell request bytes from
+     * trailing junk, and any accumulated leftovers would be re-parsed
+     * (or re-copied) on the next call. */
+    *data = p + i;
+    *size = n - i;
     return err;
 }
 

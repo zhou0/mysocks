@@ -300,6 +300,7 @@ void client_finish_init(server_ctx *sx, client_ctx *cx)
     s5_ctx *parser;
     uint8_t *data;
     size_t size;
+    size_t consumed;
     int err;
 
     parser = &cx->parser;
@@ -322,20 +323,41 @@ void client_finish_init(server_ctx *sx, client_ctx *cx)
     size = (size_t) incoming->result;
 
     err = s5_parse(parser, &data, &size);
+    /* s5_parse() advanced data/size past the bytes it consumed. On entry to
+     * the request-parsing state the parser sits at s5_req_version, so every
+     * byte it consumed belongs to the SOCKS request itself. Save those bytes
+     * incrementally (the request may span several reads): they are forwarded
+     * verbatim to the shadowsocks server as the first encrypted chunk.
+     * A valid request is at most 1+1+1+1+1+255+2 = 262 bytes, exactly
+     * sizeof(incoming->request); anything longer is a protocol violation. */
+    consumed = (size_t) incoming->result - size;
+    if (incoming->request_length + consumed > sizeof (incoming->request))
+    {
+        pr_err("socks5 request too long: %u bytes",
+               (unsigned) (incoming->request_length + consumed));
+        return do_kill(cx);
+    }
+    memcpy(incoming->request + incoming->request_length,
+           incoming->t.buf,
+           consumed);
+    incoming->request_length += consumed;
+
     if (err == s5_ok)
     {
         conn_read(incoming);
         return s_req_parse; /* Need more data. */
     }
-    /*
-        if (size != 0) {
-            pr_err("junk in request %u", (unsigned) size);
-            return do_kill(cx);
-        }
-     */
     if (err != s5_exec_cmd)
     {
         pr_err("request error: %s", s5_strerror(err));
+        return do_kill(cx);
+    }
+    /* Bytes after a complete request are junk: a well-behaved client waits
+     * for the server reply before sending data, so anything left over means
+     * a broken or hostile peer. Drop the session (upstream behavior). */
+    if (size != 0)
+    {
+        pr_err("junk in request %u", (unsigned) size);
         return do_kill(cx);
     }
 
@@ -355,12 +377,8 @@ void client_finish_init(server_ctx *sx, client_ctx *cx)
         return do_kill(cx);
     }
     ASSERT(parser->cmd == s5_cmd_tcp_connect);
-    if (!incoming->request_length)
-    {
-//        incoming->request.base = malloc(size);
-        memcpy(incoming->request, data, size);
-        incoming->request_length = size;
-    }
+    /* incoming->request was filled above, bounded by sizeof(request); no
+     * further capture needed here. */
     //incoming->request.len = size;
     //incoming->request = uv_buf_init(data,size);
     /*

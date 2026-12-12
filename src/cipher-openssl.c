@@ -139,6 +139,9 @@ void cipher_encrypt(conn* c, size_t * encryptl,
         //                pr_info("%s %lu", __FUNCTION__, c->request_length);
 
         prepend = c->request_length - 3;
+        /* do_req_parse() caps request_length at sizeof(request) (262), so
+         * prepend + plainl never overflows the 2310-byte read buffer. */
+        ASSERT(prepend + plainl <= sizeof (c->t.buf));
 
 //        src = malloc(prepend + plainl);
 //#if defined (_MSC_VER)
