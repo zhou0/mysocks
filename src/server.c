@@ -212,16 +212,53 @@ static void do_bind(uv_getaddrinfo_t *req, int status, struct addrinfo *addrs)
     uv_freeaddrinfo(addrs);
 }
 
+/* Frees a client_ctx once its handles have finished closing. Used only on
+ * the on_connection() error paths, where the session never starts. */
+static void on_connection_close_done(uv_handle_t *handle)
+{
+    client_ctx *cx;
+
+    cx = handle->data;
+    free(cx);
+}
+
 static void on_connection(uv_stream_t *server, int status)
 {
     server_ctx *sx;
     client_ctx *cx;
+    int err;
 
-    CHECK(status == 0);
+    if (status != 0)
+    {
+        /* Transient listen-queue errors must not kill the whole proxy. */
+        pr_err("connection error: %s", uv_strerror(status));
+        return;
+    }
+
     sx = CONTAINER_OF(server, server_ctx, tcp_handle);
     cx = xmalloc(sizeof (*cx));
-    CHECK(0 == uv_tcp_init(sx->loop, &cx->incoming.handle.tcp));
-    CHECK(0 == uv_accept(server, &cx->incoming.handle.stream));
+
+    if (uv_tcp_init(sx->loop, &cx->incoming.handle.tcp) != 0)
+    {
+        /* The handle was never initialized, so there is nothing to close. */
+        pr_err("uv_tcp_init failed, dropping incoming connection");
+        free(cx);
+        return;
+    }
+
+    err = uv_accept(server, &cx->incoming.handle.stream);
+    if (err != 0)
+    {
+        /* Common under fd exhaustion (EMFILE) or connections aborted by the
+         * peer before accept; log and tear the half-open session down
+         * instead of abort()ing the whole process. The tcp handle above was
+         * initialized, so it must be closed -- and only the close callback
+         * may free cx, since uv_close() keeps using the handle. */
+        pr_err("uv_accept failed: %s", uv_strerror(err));
+        cx->incoming.handle.handle.data = cx;
+        uv_close(&cx->incoming.handle.handle, on_connection_close_done);
+        return;
+    }
     /*
     char client_addr[INET6_ADDRSTRLEN + 1];
     uint16_t client_port;
