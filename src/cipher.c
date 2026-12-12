@@ -366,20 +366,19 @@ void cleanup_cipher()
 
 void create_key(unsigned char * iv, int ivl,char * true_key)
 {
-
-//    unsigned char *true_key = malloc(MD5_DIGEST_LENGTH);
-    unsigned char key_iv[32];
-    memcpy(key_iv, cipher.key, ivl);
-    memcpy(key_iv + 16, iv, ivl);
-    //    MD5(key_iv, 32, true_key);
-    md5(key_iv, 32, true_key);
-    /*
-    #if defined(NDEBUG)
-    #else
-    dump("RC4 KEY", true_key, ivl);
-    #endif
-     */
-//    return (char *)true_key;
+    /* shadowsocks rc4-md5 derivation: true_key = MD5(key || iv). The
+     * lengths come from the cipher config instead of hardcoded 16/32, and
+     * the 64-byte buffer covers the largest key (32) plus the largest IV
+     * (32), so no key/IV combination can overflow it. */
+    unsigned char key_iv[64];
+    /* Debug-only guards: future methods with longer keys or IVs must not
+     * silently overflow key_iv, and the caller's true_key buffer is a
+     * single 16-byte MD5 digest. */
+    ASSERT(cipher.keyl + (size_t) ivl <= sizeof (key_iv));
+    ASSERT(cipher.keyl <= MD5_DIGEST_LENGTH);
+    memcpy(key_iv, cipher.key, cipher.keyl);
+    memcpy(key_iv + cipher.keyl, iv, ivl);
+    md5(key_iv, cipher.keyl + ivl, true_key);
 }
 
 /*
