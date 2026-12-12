@@ -13,7 +13,14 @@
  */
 
 #include <string.h>
+/* Byte-order helpers (htons/ntohs). MSVC has no arpa/inet.h; on Windows
+ * they live in winsock2.h, which is safe to include here because it comes
+ * before anything that might pull in windows.h. */
+#if defined(_WIN32)
+#include <winsock2.h>
+#else
 #include <arpa/inet.h>
+#endif
 #include "defs.h"
 #include "cipher-wolfssl.h"
 
