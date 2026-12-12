@@ -306,10 +306,23 @@ void cipher_encrypt(conn* c, size_t * encryptl,
 
         if (strcmp(config.method, "rc4") == 0 || strcmp(config.method, "rc4-md5") == 0)
         {
+            /* ARC4 is a compile-time option of the wolfSSL library
+             * (WOLFSSL_ARC4). Its header always declares the API, but a
+             * library built without the option (e.g. the MSYS2 pacman
+             * package used by CI) does not contain the symbols, so the
+             * calls must be compiled out. Kill the connection instead of
+             * falling through: an rc4 method cannot be honoured. */
+#if defined(WOLFSSL_ARC4)
             unsigned char *true_key = malloc(MD5_DIGEST_LENGTH);
             create_key(cipher.encrypt.iv, (int)cipher.ivl, true_key);
             wc_Arc4SetKey(&cipher.encrypt.arc4, true_key, (word32)cipher.keyl);
             free(true_key);
+#else
+            pr_err("%s: wolfSSL build lacks ARC4 support, rc4 unavailable",
+                   __FUNCTION__);
+            do_kill(c->client);
+            return;
+#endif
         }
         else if (strcmp(config.method, "aes-128-ctr") == 0 || strcmp(config.method, "aes-192-ctr") == 0 || strcmp(config.method, "aes-256-ctr") == 0)
         {
@@ -387,7 +400,17 @@ void cipher_encrypt(conn* c, size_t * encryptl,
 
     if (strcmp(config.method, "rc4") == 0 || strcmp(config.method, "rc4-md5") == 0)
     {
+        /* Compile-out guard mirroring the key-set site above: without
+         * WOLFSSL_ARC4 in the linked wolfSSL the rc4/rc4-md5 methods are
+         * unavailable. Unreachable in practice - the first-packet key-set
+         * site already killed the connection - but never fall through to
+         * transmitting unencrypted bytes. */
+#if defined(WOLFSSL_ARC4)
         wc_Arc4Process(&cipher.encrypt.arc4, dst, (const byte *)c->t.buf, (word32)plainl);
+#else
+        do_kill(c->client);
+        return;
+#endif
     }
     else if (strcmp(config.method, "aes-128-ctr") == 0 || strcmp(config.method, "aes-192-ctr") == 0 || strcmp(config.method, "aes-256-ctr") == 0)
     {
@@ -517,10 +540,24 @@ void cipher_decrypt(conn *c, size_t * plainl, const char * encrypt, size_t encry
 #endif
             if (strcmp(config.method, "rc4") == 0 || strcmp(config.method, "rc4-md5") == 0)
             {
+                /* Same WOLFSSL_ARC4 compile-out guard as the encrypt side:
+                 * package-manager wolfSSL builds may omit ARC4 entirely,
+                 * leaving the functions undeclared-free but the symbols
+                 * missing, so kill the connection rather than continue with
+                 * an unkeyed context. process_len is zeroed first,
+                 * mirroring the overflow guard below. */
+#if defined(WOLFSSL_ARC4)
                 unsigned char *true_key = malloc(MD5_DIGEST_LENGTH);
                 create_key(cipher.decrypt.iv, (int)cipher.ivl,true_key);
                 wc_Arc4SetKey(&cipher.decrypt.arc4,true_key , (word32)cipher.keyl);
                 free(true_key);
+#else
+                c->process_len = 0;
+                pr_err("%s: wolfSSL build lacks ARC4 support, rc4 unavailable",
+                       __FUNCTION__);
+                do_kill(c->client);
+                return;
+#endif
             }
             else if (strcmp(config.method, "aes-128-ctr") == 0 || strcmp(config.method, "aes-192-ctr") == 0 || strcmp(config.method, "aes-256-ctr") == 0)
             {
@@ -582,8 +619,17 @@ void cipher_decrypt(conn *c, size_t * plainl, const char * encrypt, size_t encry
 
     if (strcmp(config.method, "rc4") == 0 || strcmp(config.method, "rc4-md5") == 0)
     {
+        /* Compile-out guard mirroring the decrypt key-set site above;
+         * unreachable in practice because the key-set site kills the
+         * connection first, but never leave the payload unprocessed. */
+#if defined(WOLFSSL_ARC4)
         c->process_len = *plainl;
         wc_Arc4Process(&cipher.decrypt.arc4, c->process_text, src, (word32)*plainl);
+#else
+        c->process_len = 0;
+        do_kill(c->client);
+        return;
+#endif
     }
     else if (strcmp(config.method, "aes-128-ctr") == 0 || strcmp(config.method, "aes-192-ctr") == 0 || strcmp(config.method, "aes-256-ctr") == 0)
     {
