@@ -313,7 +313,24 @@ void cipher_encrypt(conn* c, size_t * encryptl,
         }
         else if (strcmp(config.method, "aes-128-ctr") == 0 || strcmp(config.method, "aes-192-ctr") == 0 || strcmp(config.method, "aes-256-ctr") == 0)
         {
+            /* CTR mode needs wolfSSL's "direct" AES key-setting API (macro
+             * WOLFSSL_AES_DIRECT) and its CTR driver (WOLFSSL_AES_COUNTER).
+             * Both are compile-time options of the wolfSSL library: the
+             * Dockerfile's own build enables them, but prebuilt distro /
+             * package-manager builds (e.g. the MSYS2 pacman package used by
+             * CI) may not. When absent the functions are not even declared,
+             * so the calls must be compiled out; rather than falling back to
+             * silently transmitting plaintext (the pre-existing pattern for
+             * hc128/rabbit), kill the connection immediately: an aes-*-ctr
+             * method cannot be honoured by this binary. */
+#if defined(WOLFSSL_AES_DIRECT) && defined(WOLFSSL_AES_COUNTER)
             wc_AesSetKeyDirect(&cipher.encrypt.aes, cipher.key, (word32)cipher.keyl, cipher.encrypt.iv, AES_ENCRYPTION);
+#else
+            pr_err("%s: wolfSSL build lacks AES direct/CTR support, "
+                   "aes-*-ctr unavailable", __FUNCTION__);
+            do_kill(c->client);
+            return;
+#endif
         }
         else if (strcmp(config.method, "chacha20-ietf-poly1305") == 0)
         {
@@ -374,7 +391,17 @@ void cipher_encrypt(conn* c, size_t * encryptl,
     }
     else if (strcmp(config.method, "aes-128-ctr") == 0 || strcmp(config.method, "aes-192-ctr") == 0 || strcmp(config.method, "aes-256-ctr") == 0)
     {
+        /* Compile-out guard, mirroring the key-set site above: a wolfSSL
+         * without WOLFSSL_AES_DIRECT/WOLFSSL_AES_COUNTER offers no aes-*-ctr
+         * support. Unreachable in practice - the first-packet key-set site
+         * already killed the connection - but kept so this dispatch can
+         * never transmit plaintext if it were reached anyway. */
+#if defined(WOLFSSL_AES_DIRECT) && defined(WOLFSSL_AES_COUNTER)
         wc_AesCtrEncrypt(&cipher.encrypt.aes, dst, (const byte *)c->t.buf, (word32)plainl);
+#else
+        do_kill(c->client);
+        return;
+#endif
     }
     else if (strcmp(config.method, "chacha20-ietf-poly1305") == 0)
     {
@@ -497,7 +524,21 @@ void cipher_decrypt(conn *c, size_t * plainl, const char * encrypt, size_t encry
             }
             else if (strcmp(config.method, "aes-128-ctr") == 0 || strcmp(config.method, "aes-192-ctr") == 0 || strcmp(config.method, "aes-256-ctr") == 0)
             {
+                /* Same compile-out guard as the encrypt side: without
+                 * WOLFSSL_AES_DIRECT/WOLFSSL_AES_COUNTER in the linked
+                 * wolfSSL (package-manager builds may omit them) the
+                 * functions are undeclared, so kill the connection instead
+                 * of leaving the AES context unkeyed. process_len is zeroed
+                 * first, mirroring the overflow guard below. */
+#if defined(WOLFSSL_AES_DIRECT) && defined(WOLFSSL_AES_COUNTER)
                 wc_AesSetKeyDirect(&cipher.decrypt.aes, cipher.key, (word32)cipher.keyl, cipher.decrypt.iv, AES_ENCRYPTION);
+#else
+                c->process_len = 0;
+                pr_err("%s: wolfSSL build lacks AES direct/CTR support, "
+                       "aes-*-ctr unavailable", __FUNCTION__);
+                do_kill(c->client);
+                return;
+#endif
             }
             else if (strcmp(config.method, "chacha20-ietf-poly1305") == 0)
             {
@@ -546,8 +587,17 @@ void cipher_decrypt(conn *c, size_t * plainl, const char * encrypt, size_t encry
     }
     else if (strcmp(config.method, "aes-128-ctr") == 0 || strcmp(config.method, "aes-192-ctr") == 0 || strcmp(config.method, "aes-256-ctr") == 0)
     {
+        /* Compile-out guard mirroring the decrypt key-set site above;
+         * unreachable in practice because the key-set site kills the
+         * connection first, but never leave the payload unprocessed. */
+#if defined(WOLFSSL_AES_DIRECT) && defined(WOLFSSL_AES_COUNTER)
         c->process_len = *plainl;
         wc_AesCtrEncrypt(&cipher.decrypt.aes, c->process_text, src, (word32)*plainl);
+#else
+        c->process_len = 0;
+        do_kill(c->client);
+        return;
+#endif
     }
     else if (strcmp(config.method, "chacha20-ietf") == 0)
     {
