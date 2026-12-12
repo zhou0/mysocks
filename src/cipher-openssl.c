@@ -315,24 +315,29 @@ void dump(unsigned char *tag, unsigned char *text, unsigned int len)
 
 void cleanup_cipher()
 {
-    if (!cipher.key)
+    if (cipher.key)
     {
         free(cipher.key);
+        cipher.key = 0;
     }
-    if (!cipher.decrypt.iv)
+    if (cipher.decrypt.iv)
     {
         free(cipher.decrypt.iv);
+        cipher.decrypt.iv = 0;
     }
-    if (!cipher.encrypt.iv)
+    if (cipher.encrypt.iv)
     {
         free(cipher.encrypt.iv);
+        cipher.encrypt.iv = 0;
     }
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
     EVP_CIPHER_CTX_cleanup(&cipher.encrypt.ctx);
     EVP_CIPHER_CTX_cleanup(&cipher.decrypt.ctx);
 #else
     EVP_CIPHER_CTX_free(cipher.encrypt.ctx);
+    cipher.encrypt.ctx = 0;
     EVP_CIPHER_CTX_free(cipher.decrypt.ctx);
+    cipher.decrypt.ctx = 0;
 #endif
 }
 

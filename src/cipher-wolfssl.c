@@ -740,17 +740,20 @@ dump(unsigned char *tag, unsigned char *text, unsigned int len)
 
 void cleanup_cipher()
 {
-    if (!cipher.key)
+    if (cipher.key)
     {
         free(cipher.key);
+        cipher.key = 0;
     }
-    if (!cipher.decrypt.iv)
+    if (cipher.decrypt.iv)
     {
         free(cipher.decrypt.iv);
+        cipher.decrypt.iv = 0;
     }
-    if (!cipher.encrypt.iv)
+    if (cipher.encrypt.iv)
     {
         free(cipher.encrypt.iv);
+        cipher.encrypt.iv = 0;
     }
     //    EVP_CIPHER_CTX_cleanup(&cipher.encrypt.ctx);
     //    EVP_CIPHER_CTX_cleanup(&cipher.decrypt.ctx);
