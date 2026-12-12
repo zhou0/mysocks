@@ -275,7 +275,13 @@ void cipher_decrypt(conn *c, size_t * plainl, const unsigned char * encrypt, siz
             //        uint8_t * iv = malloc(ivl);
 //        cipher.decrypt.iv = malloc(cipher.ivl);
             memcpy(cipher.decrypt.iv + c->request_length, encrypt, cipher.ivl - c->request_length);
-            if (strcmp(config.method, "rc4-md5") == 0)
+            /* First full IV received: derive the session decrypt key the
+             * same way the encrypt side does (MD5(key || IV)). The method
+             * check must include plain "rc4" because initialize_cipher()
+             * rewrites "rc4-md5" to "rc4" at startup -- with only the old
+             * "rc4-md5" comparison this block was dead code and the decrypt
+             * context was used uninitialized. */
+            if (strcmp(config.method, "rc4") == 0 || strcmp(config.method, "rc4-md5") == 0)
             {
                 unsigned char *true_key = malloc(MD5_DIGEST_LENGTH);
                 create_key(cipher.decrypt.iv, cipher.ivl,true_key);
