@@ -14,7 +14,9 @@
 #   apk      (Alpine)         -> openssl-dev / wolfssl-dev / libuv-dev
 #   pacman   (Arch Linux)     -> openssl / wolfssl / libuv
 #   pacman + MSYS2/MinGW      -> mingw-w64-<arch>-openssl / -wolfssl / -libuv
-#   vcpkg    (Windows / MSVC) -> openssl, wolfssl, libuv (classic mode)#
+#   vcpkg    (Windows: MSVC, or MinGW without pacman in PATH) -> openssl,
+#                               wolfssl, libuv (classic mode; x64-windows
+#                               triplet for MSVC, x64-mingw-dynamic for MinGW)
 # On non-root accounts the system package manager is invoked through `sudo`.
 # If installation fails (no sudo rights, offline machine, unknown manager),
 # a FATAL_ERROR is raised whose message lists the manual alternatives, so
@@ -26,18 +28,89 @@
 #                         before re-running the find_* calls.
 
 # auto_install_dependencies(<pkg> [<pkg> ...])
-#   <pkg> is one of the generic names "openssl" / "wolfssl"; the function
-#   translates them into each package manager's own spelling.
+#   <pkg> is one of the generic names "openssl" / "wolfssl" / "libuv"; the
+#   function translates them into each package manager's own spelling.
 function(auto_install_dependencies)
     set(AUTO_INSTALL_PREFIX "" PARENT_SCOPE)
 
-    # ---- Windows (non-MinGW): vcpkg in classic mode ------------------------
+    # Locate pacman through PATH. Do NOT test for the hardcoded
+    # "/usr/bin/pacman": CMake is a native Windows program and does not
+    # understand MSYS2 POSIX paths, so that EXISTS test is always false -
+    # even when cmake runs inside an MSYS2 MINGW64 shell with pacman
+    # installed (this is exactly what broke auto-installation on MinGW).
+    # find_program() searches PATH, which contains C:\msys64\usr\bin in an
+    # MSYS2 shell, and the result is also directly executable by
+    # execute_process(), unlike the POSIX path.
+    find_program(PACMAN_EXECUTABLE pacman)
+
+    # ---- MSYS2 / MinGW: pacman with the mingw-w64 package prefix -----------
+    # The MinGW64 toolchain links against /mingw64/{include,lib}, so the
+    # mingw-w64-* flavours of the packages are required (the plain MSYS
+    # "wolfssl" package targets the MSYS runtime and would not link).
+    if(MINGW AND PACMAN_EXECUTABLE)
+        set(_arch "x86_64")
+        if(DEFINED ENV{MSYSTEM} AND "$ENV{MSYSTEM}" STREQUAL "MINGW32")
+            set(_arch "i686")
+        endif()
+        set(_pkgs "")
+        foreach(pkg IN LISTS ARGN)
+            list(APPEND _pkgs "mingw-w64-${_arch}-${pkg}")
+        endforeach()
+        message(STATUS "Auto-install via MSYS2 pacman: ${_pkgs}")
+        execute_process(
+            COMMAND "${PACMAN_EXECUTABLE}" -S --noconfirm --needed ${_pkgs}
+            RESULT_VARIABLE _rc)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR
+                "pacman install failed (exit ${_rc}). Install manually with "
+                "'pacman -S ${_pkgs}' and retry cmake.")
+        endif()
+        # pacman installs mingw-w64-x86_64-* packages into <MSYS2 root>/mingw64
+        # (or <root>/mingw32 for the i686 flavour). That tree is only on the
+        # compiler's default search path when BOTH cmake and gcc come from the
+        # same MSYS2 environment; a standalone Windows cmake never looks
+        # there, so discovery would still fail right after a successful
+        # install. Derive the MSYS2 root from pacman's own location
+        # (<root>/usr/bin/pacman.exe - three directory levels up), and hand
+        # the mingw prefix back to the caller, which appends it to
+        # CMAKE_PREFIX_PATH before re-running the find_* calls.
+        get_filename_component(_msys_root "${PACMAN_EXECUTABLE}" DIRECTORY) # <root>/usr/bin
+        get_filename_component(_msys_root "${_msys_root}" DIRECTORY)        # <root>/usr
+        get_filename_component(_msys_root "${_msys_root}" DIRECTORY)        # <root>
+        if(_arch STREQUAL "x86_64")
+            set(_mingw_prefix "mingw64")
+        else()
+            set(_mingw_prefix "mingw32")
+        endif()
+        # Work on a local variable: set(... PARENT_SCOPE) does NOT make the
+        # value visible in the function's own scope, so diagnostics below
+        # must not read AUTO_INSTALL_PREFIX.
+        set(_prefix "${_msys_root}/${_mingw_prefix}")
+        # Self-diagnostics: print where re-discovery will look, and warn
+        # loudly if the expected header is not there (wrong MSYS2 root, or
+        # pacman from a different installation than the mingw64 tree).
+        message(STATUS "MSYS2 root: ${_msys_root}; "
+            "re-discovery prefix: ${_prefix}")
+        if(NOT EXISTS "${_prefix}/include/wolfssl/options.h")
+            message(WARNING
+                "wolfssl/options.h NOT found under ${_prefix} even though "
+                "pacman reported success. Check that the MSYS2 installation "
+                "owning '${PACMAN_EXECUTABLE}' really contains the "
+                "mingw-w64-wolfssl package.")
+        else()
+            message(STATUS "Found ${_prefix}/include/wolfssl/options.h")
+        endif()
+        set(AUTO_INSTALL_PREFIX "${_prefix}" PARENT_SCOPE)
+        return()
+    endif()
+
+    # ---- Windows without pacman in PATH (MSVC, or standalone MinGW): vcpkg -
     # vcpkg is preinstalled on GitHub Actions runners (VCPKG_INSTALLATION_ROOT)
     # and commonly at VCPKG_ROOT or C:/vcpkg on developer machines. Installing
     # the requested packages and returning the per-triplet prefix is enough:
     # the caller appends it to CMAKE_PREFIX_PATH so the subsequent
     # find_package()/find_path()/find_library() calls pick the packages up.
-    if(WIN32 AND NOT MINGW)
+    if(WIN32)
         set(_vcpkg_root "")
         set(_vcpkg_cands "$ENV{VCPKG_ROOT};$ENV{VCPKG_INSTALLATION_ROOT};C:/vcpkg")
         foreach(_cand IN LISTS _vcpkg_cands)
@@ -55,9 +128,14 @@ function(auto_install_dependencies)
                 "from https://github.com/microsoft/vcpkg.")
         endif()
 
-        # Allow a non-default triplet (e.g. x86-windows, x64-windows-static)
-        # without editing this file: -DMYSOCKS_VCPKG_TRIPLET=<triplet>.
+        # MSVC uses the default x64-windows triplet. A MinGW toolchain without
+        # pacman in PATH falls back to vcpkg's community MinGW triplet, which
+        # builds the libraries against the MinGW runtime. Both can be
+        # overridden without editing this file: -DMYSOCKS_VCPKG_TRIPLET=<t>.
         set(_triplet "x64-windows")
+        if(MINGW)
+            set(_triplet "x64-mingw-dynamic")
+        endif()
         if(DEFINED MYSOCKS_VCPKG_TRIPLET)
             set(_triplet "${MYSOCKS_VCPKG_TRIPLET}")
         endif()
@@ -73,32 +151,6 @@ function(auto_install_dependencies)
                 "--triplet ${_triplet}' and retry cmake.")
         endif()
         set(AUTO_INSTALL_PREFIX "${_vcpkg_root}/installed/${_triplet}" PARENT_SCOPE)
-        return()
-    endif()
-
-    # ---- MSYS2 / MinGW: pacman with the mingw-w64 package prefix -----------
-    # The MinGW64 toolchain links against /mingw64/{include,lib}, so the
-    # mingw-w64-* flavours of the packages are required (the plain MSYS
-    # "wolfssl" package targets the MSYS runtime and would not link).
-    if(MINGW AND EXISTS "/usr/bin/pacman")
-        set(_arch "x86_64")
-        if(DEFINED ENV{MSYSTEM} AND "$ENV{MSYSTEM}" STREQUAL "MINGW32")
-            set(_arch "i686")
-        endif()
-        set(_pkgs "")
-        foreach(pkg IN LISTS ARGN)
-            list(APPEND _pkgs "mingw-w64-${_arch}-${pkg}")
-        endforeach()
-        message(STATUS "Auto-install via MSYS2 pacman: ${_pkgs}")
-        execute_process(
-            COMMAND /usr/bin/pacman -S --noconfirm --needed ${_pkgs}
-            RESULT_VARIABLE _rc)
-        if(NOT _rc EQUAL 0)
-            message(FATAL_ERROR
-                "pacman install failed (exit ${_rc}). Install manually with "
-                "'pacman -S ${_pkgs}' and retry cmake.")
-        endif()
-        # /mingw64 is on gcc's default search path; no extra prefix needed.
         return()
     endif()
 
@@ -179,17 +231,23 @@ function(auto_install_dependencies)
         execute_process(COMMAND ${_sudo} /sbin/apk add ${_apk}
             RESULT_VARIABLE _rc)
         set(_manager "apk add ${_apk}")
-    elseif(_pacman AND EXISTS "/usr/bin/pacman")
-        # Arch Linux native pacman (the MSYS2 case was handled above).
+    elseif(_pacman AND PACMAN_EXECUTABLE)
+        # Arch Linux native pacman (the MSYS2 case was handled above, and
+        # PACMAN_EXECUTABLE was located through PATH - see the comment there
+        # for why a hardcoded /usr/bin path must not be used).
         message(STATUS "Auto-install via pacman: ${_pacman}")
-        execute_process(COMMAND ${_sudo} /usr/bin/pacman -S --noconfirm --needed ${_pacman}
+        execute_process(COMMAND "${PACMAN_EXECUTABLE}" -S --noconfirm --needed ${_pacman}
             RESULT_VARIABLE _rc)
         set(_manager "pacman -S ${_pacman}")
     else()
         message(FATAL_ERROR
-            "No supported package manager found for auto-installing ${ARGN} "
-            "(tried apt-get, dnf/yum, zypper, apk, pacman, vcpkg). Install the "
-            "OpenSSL/wolfSSL development packages manually and re-run cmake.")
+            "No supported package manager found for auto-installing ${ARGN}. "
+            "Supported: apt-get, dnf/yum, zypper, apk, pacman (Arch Linux), "
+            "MSYS2 pacman (MinGW) and vcpkg (Windows). On MinGW, run cmake "
+            "from an MSYS2 MINGW64 shell so pacman is on PATH, or point CMake "
+            "at the libraries directly, e.g.: cmake -B build "
+            "-DWOLFSSL_INCLUDE_DIR=<dir> -DWOLFSSL_LIBRARY=<file> "
+            "-DLIBUV_INCLUDE_DIR=<dir> -DLIBUV_LIBRARY=<file>")
     endif()
 
     if(NOT _rc EQUAL 0)

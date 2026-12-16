@@ -31,7 +31,7 @@ endif()
 # The development libraries and headers are discovered through CMake's
 # standard mechanisms. When they are missing and AUTO_INSTALL_DEPS is ON (the
 # default), they are installed automatically through the system package
-# manager - apt/dnf/apk/pacman on Linux and MSYS2, vcpkg on Windows/MSVC (see
+# manager - apt/dnf/apk/pacman on Linux and MSYS2, vcpkg on Windows (see
 # cmake/AutoInstallDeps.cmake). This is what allows the repository to carry
 # NO vendored OpenSSL/wolfSSL source trees.
 # ---------------------------------------------------------------------------
@@ -87,7 +87,8 @@ if(NOT WOLFSSL_INCLUDE_DIR OR NOT WOLFSSL_LIBRARY)
         "'apk add wolfssl-dev' / "
         "'pacman -S wolfssl' / 'vcpkg install wolfssl', or build wolfSSL "
         "3.11.0-stable from upstream with the configure flags shown in the "
-        "Dockerfile.")
+        "Dockerfile. Alternatively point CMake at an existing installation "
+        "directly: -DWOLFSSL_INCLUDE_DIR=<dir> -DWOLFSSL_LIBRARY=<file>.")
 endif()
 
 # --- libuv (event loop used by every target) --------------------------------
